@@ -67,7 +67,7 @@ LOSS = "pe"
 # - checker2
 # - checker8
 
-SAMPLE = "1570"
+SAMPLE = "checker2"
 
 CTRUE = {
     "1420": 1420,
@@ -111,11 +111,14 @@ def load_dataset(sample):
     return iqdata, t0, fs, fd, elpos, dsf, t
 
 
-def plot_errors_vs_sound_speeds(c0, dlc, dl7c, dslsc, dpe, sample):
+def plot_errors_vs_sound_speeds(c0, dlc, dl7c, dslsc, dl15c, dslsc2, dpe, sample):
     plt.clf()
     plt.plot(c0, dlc, label="Lag One Coherence")
     plt.plot(c0, dl7c, label="Lag 7 Coherence")
     plt.plot(c0, dslsc, label="SLSC M=7")
+    plt.plot(c0, dl15c, label="Lag 15 Coherence")
+    plt.plot(c0, dslsc2, label="SLSC M=15")
+
     # divided by 10 for visualization
     plt.plot(c0, dpe / 10, label="Phase Error")
     plt.grid()
@@ -124,7 +127,7 @@ def plot_errors_vs_sound_speeds(c0, dlc, dl7c, dslsc, dpe, sample):
     plt.ylabel("Loss function")
     plt.title(sample)
     plt.legend()
-    plt.savefig(f"images/losses_coherence_{sample}_v2.png")
+    plt.savefig(f"images/losses_coherence_{sample}_v3.png")
     plt.clf()
 
 
@@ -193,6 +196,8 @@ def main(sample, loss_name):
     lc_loss = jit(lambda c: 1 - jnp.mean(loss_wrapper(lag_one_coherence, c)))
     lmc_loss = jit(lambda c: 1 - jnp.mean(loss_wrapper_new(lag_m_coherence, c, m=7)))
     slscm_loss = jit(lambda c: 1 - jnp.mean(loss_wrapper_new(slsc_m, c, m=7)))
+    lmc2_loss = jit(lambda c: 1 - jnp.mean(loss_wrapper_new(lag_m_coherence, c, m=15)))
+    slscm2_loss = jit(lambda c: 1 - jnp.mean(loss_wrapper_new(slsc_m, c, m=15)))
 
     @jit
     def pe_loss(c):
@@ -227,6 +232,10 @@ def main(sample, loss_name):
         [lmc_loss(cc * jnp.ones((SOUND_SPEED_NXC, SOUND_SPEED_NZC))) for cc in c0])
     dslsc = np.array(
         [slscm_loss(cc * jnp.ones((SOUND_SPEED_NXC, SOUND_SPEED_NZC))) for cc in c0])
+    dlmc2 = np.array(
+        [lmc2_loss(cc * jnp.ones((SOUND_SPEED_NXC, SOUND_SPEED_NZC))) for cc in c0])
+    dslsc2 = np.array(
+        [slscm2_loss(cc * jnp.ones((SOUND_SPEED_NXC, SOUND_SPEED_NZC))) for cc in c0])    
     dpe = np.array(
         [pe_loss(cc * jnp.ones((SOUND_SPEED_NXC, SOUND_SPEED_NZC))) for cc in c0])
 
@@ -234,7 +243,7 @@ def main(sample, loss_name):
     c = c0[np.argmin(dpe)] * jnp.ones((SOUND_SPEED_NXC, SOUND_SPEED_NZC))
 
     # Plot global sound speed error
-    plot_errors_vs_sound_speeds(c0, dlc, dlmc, dslsc, dpe, sample)
+    plot_errors_vs_sound_speeds(c0, dlc, dlmc, dslsc, dlmc2, dslsc2, dpe, sample)
 
     return c
 

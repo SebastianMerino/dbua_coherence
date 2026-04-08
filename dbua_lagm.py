@@ -12,7 +12,7 @@ from jaxopt import OptaxSolver
 import optax
 from losses import *
 import time
-
+import jax
 
 N_ITERS = 301
 LEARNING_RATE = 10
@@ -50,8 +50,8 @@ PHASE_ERROR_Z_MAX = 44e-3
 # -"lmc" for lag m coherence
 # -"slsc" for slsc coherence
 
-LOSS = "pe"
-MAX_LAG = 7
+LOSS = "slsc"
+MAX_LAG = 25
 
 # Data options:
 # (Constant Phantoms)
@@ -70,7 +70,7 @@ MAX_LAG = 7
 # - checker2
 # - checker8
 
-SAMPLE = "1570"
+SAMPLE = "checker2_filtered"
 
 CTRUE = {
     "1420": 1420,
@@ -84,7 +84,9 @@ CTRUE = {
     "inclusion_layer": 0,
     "four_layer": 0,
     "two_layer": 0,
+    "two_layer_filtered": 0,
     "checker2": 0,
+    "checker2_filtered": 0,
     "checker8": 0
 }
 
@@ -113,22 +115,6 @@ def load_dataset(sample):
     elpos = mdict["elpos"]  # element position
     return iqdata, t0, fs, fd, elpos, dsf, t
 
-
-def plot_errors_vs_sound_speeds(c0, dlc, dl7c, dslsc, dpe, sample):
-    plt.clf()
-    plt.plot(c0, dlc, label="Lag One Coherence")
-    plt.plot(c0, dl7c, label="Lag 7 Coherence")
-    plt.plot(c0, dslsc, label="SLSC M=7")
-    # divided by 10 for visualization
-    plt.plot(c0, dpe / 10, label="Phase Error")
-    plt.grid()
-    plt.axvline(x=CTRUE[SAMPLE], color='black', linestyle=':')
-    plt.xlabel("Global sound speed (m/s)")
-    plt.ylabel("Loss function")
-    plt.title(sample)
-    plt.legend()
-    plt.savefig(f"images/losses_coherence_{sample}_v2.png")
-    plt.clf()
 
 def main(sample, loss_name):
 
@@ -243,7 +229,7 @@ def main(sample, loss_name):
     # Create the figure writer
     fig, _ = plt.subplots(1, 2, figsize=[9, 4])
     vobj = FFMpegWriter(fps=30)
-    vobj.setup(fig, "videos/%s_opt_%s.mp4" % (sample, loss_name), dpi=144)
+    vobj.setup(fig, f"videos/{sample}_opt_{loss_name}_m{MAX_LAG}.mp4", dpi=144)
 
     # Create the image axes for plotting
     ximm = xi[:, 0] * 1e3
@@ -283,8 +269,8 @@ def main(sample, loss_name):
             hbi = imagesc(ximm, zimm, bimg, bdr, cmap="bone",
                           interpolation="bicubic")
             hbt = plt.title(
-                "SB: %.2f, CF: %.3f, PE: %.3f" % (
-                    sb_loss(c), cf_loss(c), pe_loss(c))
+                "LMC: %.2f, SLSC: %.3f, PE: %.3f" % (
+                    lmc_loss(c), slscm_loss(c), pe_loss(c))
             )
             plt.xlim(ximm[0], ximm[-1])
             plt.ylim(zimm[-1], zimm[0])
@@ -308,8 +294,8 @@ def main(sample, loss_name):
             hbi.set_data(bimg)
             hci.set_data(cimg)
             hbt.set_text(
-                "SB: %.2f, CF: %.3f, PE: %.3f" % (
-                    sb_loss(c), cf_loss(c), pe_loss(c))
+                "LMC: %.2f, SLSC: %.3f, PE: %.3f" % (
+                    lmc_loss(c), slscm_loss(c), pe_loss(c))
             )
             if CTRUE[sample] > 0:
                 hct.set_text(
@@ -327,13 +313,28 @@ def main(sample, loss_name):
 
     # Optimization loop
     for i in tqdm(range(N_ITERS)):
+        c_old = c.copy()
         c, state = opt.update(c, state)
+
+            # Debug: Check for NaNs
+        if jnp.any(jnp.isnan(c)):
+            print(f"NaN detected in c at iteration {i}")
+            print(f"Number of NaNs: {jnp.sum(jnp.isnan(c))}")
+            print(f"NaN locations (first few): {jnp.argwhere(jnp.isnan(c))[:10]}")
+            
+            # Check gradient
+            grad_fn = jax.grad(loss)
+            grad = grad_fn(c_old)
+            print(f"NaNs in gradient: {jnp.sum(jnp.isnan(grad))}")
+            print(f"Gradient range: [{jnp.nanmin(grad)}, {jnp.nanmax(grad)}]")
+            break
+
         makeFigure(c, i + 1, handles)  # Update figure
         vobj.grab_frame()  # Add to video writer
     vobj.finish()  # Close video writer
 
     # Saving to matfile
-    savemat(f"scratch/{sample}_{loss_name}.mat", {
+    savemat(f"scratch/{sample}_{loss_name}_m{MAX_LAG}.mat", {
         'ximm': ximm,
         'zimm': zimm,
         'xcmm': xcmm,
