@@ -50,8 +50,10 @@ PHASE_ERROR_Z_MAX = 44e-3
 # -"lmc" for lag m coherence
 # -"slsc" for slsc coherence
 
-LOSS = "slsc"
+LOSS = "pe"
 MAX_LAG = 25
+REG_PARAM = 0.1
+FILTER = True
 
 # Data options:
 # (Constant Phantoms)
@@ -70,7 +72,7 @@ MAX_LAG = 25
 # - checker2
 # - checker8
 
-SAMPLE = "checker2_filtered"
+SAMPLE = "inclusion_layer"
 
 CTRUE = {
     "1420": 1420,
@@ -84,9 +86,7 @@ CTRUE = {
     "inclusion_layer": 0,
     "four_layer": 0,
     "two_layer": 0,
-    "two_layer_filtered": 0,
     "checker2": 0,
-    "checker2_filtered": 0,
     "checker8": 0
 }
 
@@ -115,6 +115,140 @@ def load_dataset(sample):
     elpos = mdict["elpos"]  # element position
     return iqdata, t0, fs, fd, elpos, dsf, t
 
+def filter_iq_data(iqdata):
+    """
+    Apply Hilbert-based negative frequency suppression along the 3rd dimension.
+    
+    Parameters:
+    -----------
+    iqdata : numpy.ndarray
+        3D array of IQ data with shape (dim1, dim2, dim3)
+    
+    Returns:
+    --------
+    iqdata_filtered : numpy.ndarray
+        Filtered IQ data with same shape as input
+    """
+    # Get data dimensions
+    dim1, dim2, dim3 = iqdata.shape
+    
+    # Preallocate filtered data
+    iqdata_filtered = np.zeros_like(iqdata)
+    
+    # Apply Hilbert-based negative frequency suppression along 3rd dimension
+    for i in range(dim1):
+        for j in range(dim2):
+            signal = iqdata[i, j, :]
+            
+            # FFT
+            N = len(signal)
+            S = np.fft.fft(signal)
+            
+            # Zero out negative frequencies
+            # FFT structure: [DC, pos freq, Nyquist (if even), neg freq]
+            # Keep DC and positive frequencies, zero negative frequencies
+            H = np.zeros(N)
+            H[0] = 1  # DC
+            H[1:N//2] = 2  # Positive frequencies (doubled to preserve energy)
+            if N % 2 == 0:
+                H[N//2] = 1  # Nyquist (if N is even)
+            # Negative frequencies remain 0
+            
+            # Apply filter
+            S_filtered = S * H
+            
+            # Back to time domain
+            iqdata_filtered[i, j, :] = np.fft.ifft(S_filtered)
+    
+    print(f'Single-Sideband Filter applied to data of size: {dim1} x {dim2} x {dim3}')
+    
+    return iqdata_filtered
+
+def plot_iq_spectra(iqdata, iqdata_filtered, fs, fd, output_filename='iq_spectrum_comparison.png'):
+    """
+    Plot IQ spectra before and after filtering.
+    
+    Parameters:
+    -----------
+    iqdata : numpy.ndarray
+        Original 3D IQ data with shape (dim1, dim2, dim3)
+    iqdata_filtered : numpy.ndarray
+        Filtered 3D IQ data with shape (dim1, dim2, dim3)
+    fs : float
+        Sampling frequency in Hz
+    fd : float
+        Doppler/baseband frequency in Hz
+    output_filename : str, optional
+        Name of the output file (default: 'iq_spectrum_comparison.png')
+    """
+    # Create scratch directory if it doesn't exist
+    scratch_dir = Path('scratch')
+    scratch_dir.mkdir(exist_ok=True)
+    
+    # Get data dimensions
+    dim1, dim2, dim3 = iqdata.shape
+    
+    # Select a sample pixel to display (center pixel)
+    px_i = dim1 // 2
+    px_j = dim2 // 2
+    
+    # Extract time series for this pixel
+    signal_original = iqdata[px_i, px_j, :]
+    signal_filtered = iqdata_filtered[px_i, px_j, :]
+    
+    # Calculate FFTs for plotting
+    N = dim3
+    freq = np.arange(-N//2, N//2) * (fs / N)
+    
+    # Original spectrum
+    fft_original = np.fft.fftshift(np.fft.fft(signal_original))
+    power_original = 20 * np.log10(np.abs(fft_original) + np.finfo(float).eps)
+    
+    # Filtered spectrum
+    fft_filtered = np.fft.fftshift(np.fft.fft(signal_filtered))
+    power_filtered = 20 * np.log10(np.abs(fft_filtered) + np.finfo(float).eps)
+    
+    # Create figure
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
+    
+    # Plot original spectrum
+    ax1.plot(freq / 1e6, power_original, 'b-', label='Original')
+    ax1.axvline(0, color='g', linestyle='--', linewidth=1.5, label='Baseband (fd)')
+    ax1.grid(True)
+    ax1.set_xlabel('Frequency (MHz)')
+    ax1.set_ylabel('Power (dB)')
+    ax1.set_title(f'Original IQ Spectrum (pixel [{px_i},{px_j}])')
+    
+    # Shade negative frequencies
+    ylims = ax1.get_ylim()
+    ax1.axvspan(freq[0] / 1e6, 0, alpha=0.15, color='r', label='f < fd (to remove)')
+    ax1.legend()
+    
+    # Plot filtered spectrum
+    ax2.plot(freq / 1e6, power_filtered, 'b-', label='Filtered')
+    ax2.axvline(0, color='g', linestyle='--', linewidth=1.5, label='Baseband (fd)')
+    ax2.grid(True)
+    ax2.set_xlabel('Frequency (MHz)')
+    ax2.set_ylabel('Power (dB)')
+    ax2.set_title(f'Filtered IQ Spectrum - Negative Freq Removed (pixel [{px_i},{px_j}])')
+    ax2.legend()
+    
+    plt.tight_layout()
+    
+    # Save figure
+    output_path = scratch_dir / output_filename
+    plt.savefig(output_path, dpi=150, bbox_inches='tight')
+    print(f'Figure saved to: {output_path}')
+    
+    # Display info
+    print('\nSingle-Sideband Filter:')
+    print(f'Baseband = fd = {fd/1e6:.2f} MHz')
+    print(f'Removed: all negative frequencies (f < fd in original signal)')
+    print(f'Kept: all positive frequencies (f > fd in original signal)')
+    print(f'Data size: {dim1} x {dim2} x {dim3}')
+    
+    plt.close()
+
 
 def main(sample, loss_name):
 
@@ -125,6 +259,14 @@ def main(sample, loss_name):
 
     # Get IQ data, time zeros, sampling and demodulation frequency, and element positions
     iqdata, t0, fs, fd, elpos, _, _ = load_dataset(sample)
+    if FILTER:
+        iqdata_filtered = filter_iq_data(iqdata)
+        plot_iq_spectra(iqdata, iqdata_filtered, fs, fd)
+        iqdata = iqdata_filtered
+        new_sample = sample + "_filtered"   
+        CTRUE[new_sample] = CTRUE[sample]
+        sample = new_sample
+
     xe, _, ze = jnp.array(elpos)
     wl0 = ASSUMED_C / fd  # wavelength (λ)
 
@@ -192,7 +334,7 @@ def main(sample, loss_name):
         dphi = jnp.where(valid, jnp.where(valid, dphi, jnp.nan), jnp.nan)
         return jnp.nanmean(jnp.log1p(jnp.square(100 * dphi)))
 
-    tv = jit(lambda c: total_variation(c) * dxc * dzc)
+    tv = jit(lambda c: REG_PARAM * total_variation(c) * dxc * dzc)
 
     def loss(c):
         if loss_name == "sb":  # Speckle brightness
@@ -316,7 +458,7 @@ def main(sample, loss_name):
         c_old = c.copy()
         c, state = opt.update(c, state)
 
-            # Debug: Check for NaNs
+        # Debug: Check for NaNs
         if jnp.any(jnp.isnan(c)):
             print(f"NaN detected in c at iteration {i}")
             print(f"Number of NaNs: {jnp.sum(jnp.isnan(c))}")
@@ -334,7 +476,7 @@ def main(sample, loss_name):
     vobj.finish()  # Close video writer
 
     # Saving to matfile
-    savemat(f"scratch/{sample}_{loss_name}_m{MAX_LAG}.mat", {
+    savemat(f"results/{sample}_{loss_name}_m{MAX_LAG}.mat", {
         'ximm': ximm,
         'zimm': zimm,
         'xcmm': xcmm,
