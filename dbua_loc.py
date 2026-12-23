@@ -4,7 +4,7 @@ import jax.numpy as jnp
 from jax import jit
 from das import das
 from paths import time_of_flight
-from hdf5storage import loadmat, savemat
+from scipy.io import loadmat, savemat
 from tqdm import tqdm
 import matplotlib.pyplot as plt
 from matplotlib.animation import FFMpegWriter
@@ -20,7 +20,7 @@ from losses import (
 import time
 
 
-N_ITERS = 3
+N_ITERS = 301
 LEARNING_RATE = 10
 ASSUMED_C = 1540  # [m/s]
 
@@ -54,7 +54,7 @@ PHASE_ERROR_Z_MAX = 44e-3
 # -"cf" for coherence factor
 # -"lc" for lag one coherence
 
-LOSS = "pe"
+LOSS = "lc"
 
 # Data options:
 # (Constant Phantoms)
@@ -327,7 +327,7 @@ def main(sample, loss_name):
     vobj.finish()  # Close video writer
 
     # Saving to matfile
-    savemat(f"scratch/{sample}_{loss_name}.png", {
+    savemat(f"scratch/{sample}_{loss_name}.mat", {
         'ximm': ximm,
         'zimm': zimm,
         'xcmm': xcmm,

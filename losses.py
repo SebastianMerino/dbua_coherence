@@ -3,7 +3,7 @@ import jax.numpy as jnp
 from jax import jit, lax
 from functools import partial
 from das import das
-
+from jax import debug
 
 @partial(jit, static_argnums=(3, 4))
 def lag_one_coherence(iq, t_tx, t_rx, fs, fd):
@@ -18,9 +18,56 @@ def lag_one_coherence(iq, t_tx, t_rx, fs, fd):
     xy = jnp.real(jnp.nansum(rxdata[:-1] * jnp.conj(rxdata[1:]), axis=0))
     xx = jnp.nansum(jnp.abs(rxdata[:-1]) ** 2, axis=0)
     yy = jnp.nansum(jnp.abs(rxdata[1:]) ** 2, axis=0)
-    ncc = xy / jnp.sqrt(xx * yy)
+    denom = jnp.sqrt(xx * yy)
+    ncc += jnp.where(denom > 1e-10, xy / denom, 0.0)
     return ncc
 
+@partial(jit, static_argnums=(3, 4, 5))
+def lag_m_coherence(iq, t_tx, t_rx, fs, fd, m=1):
+    """
+    Lag-m coherence of the receive aperture
+    """
+    iq = jnp.transpose(iq, (1, 0, 2))  # Place rx aperture in 0-th index
+    rxdata = das(iq, t_rx, t_tx, fs, fd, jnp.eye(iq.shape[0]))  # Get rx channel data
+    # Compute the correlation coefficient
+    xy = jnp.real(jnp.nansum(rxdata[:-m] * jnp.conj(rxdata[m:]), axis=0))
+    xx = jnp.nansum(jnp.abs(rxdata[:-m]) ** 2, axis=0)
+    yy = jnp.nansum(jnp.abs(rxdata[m:]) ** 2, axis=0)    
+
+    # Protect the sqrt input, not just the division
+    eps = 1e-12
+    denom = jnp.sqrt(jnp.maximum(xx * yy, eps))
+    ncc = xy / denom
+    
+    # Zero out where there was no valid signal
+    valid = (xx > eps) & (yy > eps)
+    ncc = jnp.where(valid, ncc, 0.0)
+    
+    return ncc
+
+@partial(jit, static_argnums=(3, 4, 5))
+def slsc_m(iq, t_tx, t_rx, fs, fd, M=1):
+    """
+    Short-lag spatial coherence at lag M of the receive aperture 
+    (DOI: 10.1109/TUFFC.2018.2855653).
+    """
+    iq = jnp.transpose(iq, (1, 0, 2))  # Place rx aperture in 0-th index
+    rxdata = das(iq, t_rx, t_tx, fs, fd, jnp.eye(iq.shape[0]))  # Get rx channel data
+    # Compute the correlation coefficient
+    ncc = 0
+    eps = 1e-12
+
+    for m in range(1,M):
+        xy = jnp.real(jnp.nansum(rxdata[:-m] * jnp.conj(rxdata[m:]), axis=0))
+        xx = jnp.nansum(jnp.abs(rxdata[:-m]) ** 2, axis=0)
+        yy = jnp.nansum(jnp.abs(rxdata[m:]) ** 2, axis=0)
+        # Protect the sqrt input
+        denom = jnp.sqrt(jnp.maximum(xx * yy, eps))
+        term = xy / denom
+        valid = (xx > eps) & (yy > eps)
+        term = jnp.where(valid, term, 0.0)
+        ncc += term
+    return ncc/M
 
 @partial(jit, static_argnums=(3, 4))
 def coherence_factor(iq, t_tx, t_rx, fs, fd):
